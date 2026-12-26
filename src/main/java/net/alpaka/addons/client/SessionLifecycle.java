@@ -49,6 +49,7 @@ public final class SessionLifecycle {
 
     private static void onDisconnect() {
         disconnectedAtMs = System.currentTimeMillis();
+        net.alpaka.addons.features.slayer.SmolderingPolarization.save();
         SkyblockProfileTracker.clear();
         SlayerQuestDetector.INSTANCE.resetForDisconnect();
         SlayerTimer.INSTANCE.clear();
@@ -89,6 +90,7 @@ public final class SessionLifecycle {
 
     /** Nothing waiting to be written is lost on exit. */
     private static void onStopping() {
+        net.alpaka.addons.features.slayer.SmolderingPolarization.save();
         AlpakaConfig.endDeferredSaves();
         AlpakaStats.flushOnExit();
         net.alpaka.addons.features.slayer.SlayerKillLog.INSTANCE.flushNow();
