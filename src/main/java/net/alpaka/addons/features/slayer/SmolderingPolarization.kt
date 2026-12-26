@@ -23,6 +23,8 @@ import net.minecraft.network.chat.Component
  * missing line does not mean the effect is over. A [BearTimer] runs along for that case. A bear's
  * chat line adds its hour, the tab list corrects it whenever it does name the effect, and only when
  * the timer has run out as well does the effect count as inactive.
+ *
+ * A bear eaten before the mod could see it leaves nothing to go by. That is [unclear], not inactive.
  */
 object SmolderingPolarization {
 
@@ -34,6 +36,9 @@ object SmolderingPolarization {
 
     /** How often the running timer is written, in case the game does not get to close properly. */
     private const val SAVE_INTERVAL_MS = 5 * 60_000L
+
+    /** How many reads in a row have to be unclear before chat says so; the tab list fills in after a join. */
+    private const val UNCLEAR_READS = 15
 
     private var ticks = 0
 
@@ -51,6 +56,16 @@ object SmolderingPolarization {
     var shownTime: String? = null
         private set
 
+    /** Whether the effect may be active without the mod knowing: never seen, and the tab list does not name every effect. */
+    @JvmStatic
+    var unclear: Boolean = false
+        private set
+
+    private var unclearReads = 0
+
+    /** The profiles chat was already told about being unclear, once each per game start. */
+    private val toldUnclear = HashSet<String>()
+
     @JvmStatic
     fun register() {
         ClientTickEvents.END_CLIENT_TICK.register { tick(it) }
@@ -64,6 +79,8 @@ object SmolderingPolarization {
         if (mc.player == null || !SkyblockUtils.isOnSkyblock()) {
             lastReadMs = 0L
             shownTime = null
+            unclear = false
+            unclearReads = 0
             return
         }
         val now = System.currentTimeMillis()
@@ -76,19 +93,36 @@ object SmolderingPolarization {
         if (elapsed in 1..LONGEST_GAP_MS) timer.advance(elapsed)
 
         val cfg = AlpakaConfig.instance
-        // Only the slayer HUD's "Bear" line reads it; without that line the tab list is left alone.
-        val tabTime = if (cfg.slayerHudEnabled && cfg.slayerHudShowBear) readTabList(mc) else null
+        // Without the "Bear" line and its messages nothing needs the tab list, so it is left alone.
+        val lines = if (cfg.slayerHudEnabled && (cfg.slayerHudShowBear || cfg.slayerHudBearMessages)) readTabList(mc) else emptyList()
+        val tabTime = lines.firstNotNullOfOrNull { BearTimer.tabTime(it) }
         if (tabTime != null) timer.follow(tabTime, now)
         shownTime = tabTime ?: timer.text()
+        unclear = !timer.known && !BearTimer.namesEveryEffect(lines)
 
         val active = timer.remainingMs > 0L
         if (active != wasActive || (active && now - lastSaveMs >= SAVE_INTERVAL_MS)) save()
+
+        if (!cfg.slayerHudEnabled || !cfg.slayerHudBearMessages) return
+        if (wasActive && !active) SlayerDropTracker.sendModMessage("§cYour Re-heated Gummy Polar Bear ran out.")
+        tellIfUnclear(cfg)
     }
 
-    private fun readTabList(mc: Minecraft): String? {
+    /** Says once that the effect cannot be told, and only during a quest it matters for. */
+    private fun tellIfUnclear(cfg: AlpakaConfig) {
+        val quest = SlayerQuestDetector.activeType
+        val matters = quest != null && (!cfg.slayerHudBearBlazeOnly || quest == SlayerType.BLAZE)
+        unclearReads = if (unclear && matters) unclearReads + 1 else 0
+        if (unclearReads < UNCLEAR_READS || !toldUnclear.add(timerKey ?: return)) return
+        SlayerDropTracker.sendModMessage(
+            "§eCan't tell whether a Re-heated Gummy Polar Bear is active: §7the tab list doesn't show it. Check §f/effects§7."
+        )
+    }
+
+    /** The tab list's lines and its footer's, color codes stripped. */
+    private fun readTabList(mc: Minecraft): List<String> {
         val footer = (mc.gui.hud.tabList as PlayerTabOverlayAccessor).`alpaka$getFooter`()
-        val lines = SkyblockUtils.getTabListLines() + (footer?.string?.split('\n') ?: emptyList())
-        return lines.firstNotNullOfOrNull { BearTimer.tabTime(SkyblockUtils.cleanColor(it)) }
+        return SkyblockUtils.getTabListLines() + (footer?.string?.split('\n')?.map(SkyblockUtils::cleanColor) ?: emptyList())
     }
 
     private fun onChat(message: Component) {
@@ -111,7 +145,8 @@ object SmolderingPolarization {
         if (key == timerKey) return
         save()
         timerKey = key
-        timer = BearTimer(AlpakaConfig.instance.smolderingPolarizationMs[key] ?: 0L)
+        timer = BearTimer(AlpakaConfig.instance.smolderingPolarizationMs[key])
+        unclearReads = 0
         lastSaveMs = System.currentTimeMillis()
     }
 
@@ -119,11 +154,12 @@ object SmolderingPolarization {
     @JvmStatic
     fun save() {
         val key = timerKey ?: return
+        if (!timer.known) return
         lastSaveMs = System.currentTimeMillis()
         val saved = AlpakaConfig.instance.smolderingPolarizationMs
         val left = timer.remainingMs
-        if (left == (saved[key] ?: 0L)) return
-        if (left > 0L) saved[key] = left else saved.remove(key)
+        if (left == saved[key]) return
+        saved[key] = left
         AlpakaConfig.save()
     }
 }

@@ -5,10 +5,14 @@ package net.alpaka.addons.features.slayer
  *
  * Holds only the time and the rules for it, so they can be tested without the game.
  */
-internal class BearTimer(remainingMs: Long = 0L) {
+internal class BearTimer(savedMs: Long? = null) {
 
-    /** Milliseconds left, 0 when the effect is not active. */
-    var remainingMs: Long = maxOf(0L, remainingMs)
+    /** Milliseconds left, 0 when the effect is not active or nothing is known about it. */
+    var remainingMs: Long = maxOf(0L, savedMs ?: 0L)
+        private set
+
+    /** Whether anything ever told how long the effect lasts; until then 0 left does not mean it is off. */
+    var known: Boolean = savedMs != null
         private set
 
     /** Until when the tab list may still show the time from before the last bear. */
@@ -22,11 +26,13 @@ internal class BearTimer(remainingMs: Long = 0L) {
     /** A bear adds its hour to whatever is left. */
     fun ate(nowMs: Long) {
         remainingMs += BEAR_MS
+        known = true
         tabBehindUntilMs = nowMs + TAB_LAG_MS
     }
 
     fun clear() {
         remainingMs = 0L
+        known = true
     }
 
     /**
@@ -38,6 +44,7 @@ internal class BearTimer(remainingMs: Long = 0L) {
         if (units.isEmpty()) return
         val least = units.sumOf { (it.groupValues[1].toLongOrNull() ?: return) * unitMs(it.groupValues[2]) }
         val most = least + unitMs(units.last().groupValues[2])
+        known = true
         if (remainingMs < least) {
             remainingMs = least
         } else if (remainingMs > most && nowMs >= tabBehindUntilMs) {
@@ -72,6 +79,19 @@ internal class BearTimer(remainingMs: Long = 0L) {
 
         private val UNIT = Regex("(\\d+)([dhms])")
         private val TAB_LINE = Regex("Smoldering Polarization I+:?\\s+(?<time>(?:\\d+[dhms]\\s*)+)")
+
+        private val EFFECT_COUNT = Regex("^Active Effects: \\(?(\\d+)\\)?")
+        private val ANY_EFFECT = Regex("^[\\w\\-' ]+ [IVXLC]+:? (?:\\d+[dhms]\\s*)+$")
+
+        /**
+         * Whether the tab list names every active effect, so that one it does not name is off: it
+         * says there are none, or the widget lists as many as it counts. Lines are cleaned ones.
+         */
+        fun namesEveryEffect(lines: List<String>): Boolean {
+            if (lines.any { it.startsWith("No effects active") }) return true
+            val count = lines.firstNotNullOfOrNull { EFFECT_COUNT.find(it) }?.groupValues?.get(1)?.toIntOrNull() ?: return false
+            return lines.count { ANY_EFFECT.matches(it) } >= count
+        }
 
         /** The time in a tab list line that names the effect, color codes stripped, or null for any other line. */
         fun tabTime(line: String): String? = TAB_LINE.find(line)?.groups?.get("time")?.value?.trim()

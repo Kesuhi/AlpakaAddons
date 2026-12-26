@@ -53,6 +53,30 @@ class BearTimerTest {
     }
 
     @Test
+    fun nothingIsKnownUntilSomethingTellsTheTime() {
+        val timer = BearTimer()
+        timer.advance(minute)
+        assertFalse(timer.known)
+        timer.follow("3h", now)
+        assertTrue(timer.known)
+        assertTrue(BearTimer().apply { ate(now) }.known)
+        assertTrue(BearTimer().apply { clear() }.known)
+        // Saved as over: off, not unknown.
+        assertTrue(BearTimer(0L).known)
+    }
+
+    @Test
+    fun knowsWhetherTheTabListNamesEveryEffect() {
+        val two = listOf("Glowing Mush Mixin I: 1h 33m", "Celestial Mason Jar I: 3d", "Area: Crimson Isle")
+        assertTrue(BearTimer.namesEveryEffect(two + "Active Effects: (2)"))
+        assertFalse(BearTimer.namesEveryEffect(two + "Active Effects: (42)"))
+        assertTrue(BearTimer.namesEveryEffect(listOf("No effects active. Drink Potions or splash them on the")))
+        // The footer's count with one effect named, and a tab list that has not arrived yet.
+        assertFalse(BearTimer.namesEveryEffect(listOf("You have 4 non-god effects.", "Fiesta Flask I 54m")))
+        assertFalse(BearTimer.namesEveryEffect(emptyList()))
+    }
+
+    @Test
     fun theTabListOnlyCorrectsATimeOutsideItsRange() {
         val timer = BearTimer(42 * minute + 20 * second)
         timer.follow("42m", now)
